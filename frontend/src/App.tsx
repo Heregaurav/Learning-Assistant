@@ -219,11 +219,10 @@ export default function App() {
           ref={backgroundVideoRef}
           className="prisma-auth-video"
           src={prismaBackgroundVideo}
-          autoPlay
           loop
           muted
           playsInline
-          preload="auto"
+          preload="none"
           aria-hidden="true"
         />
         <div className="noise-overlay prisma-auth-noise" aria-hidden="true" />

@@ -2591,10 +2591,6 @@ def stream_curriculum_agent_events_route(
                 "failed",
                 "changes_requested",
             }:
-                curriculum_agent.clear_activity(
-                    job_id,
-                    preserve_sequence=batch["status"] in {"review_required", "changes_requested"},
-                )
                 return
             if not batch["events"]:
                 yield ": keep-alive\n\n"

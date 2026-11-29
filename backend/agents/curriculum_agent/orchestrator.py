@@ -26,7 +26,6 @@ except ModuleNotFoundError:
     from backend.llm import LLMError
 from .activity import (
     CurriculumActivityReporter,
-    clear_activity_events,
     get_activity_events,
 )
 from .graph import build_curriculum_graph
@@ -474,15 +473,7 @@ class CurriculumAgentOrchestrator:
         job["steps"] = list(db.agent_execution_steps.find({"generationJobId": job_id}))
         for step in job["steps"]:
             step["id"] = step.pop("_id", None)
-        status = job.get("status")
-        if status in {"queued", "running", "changes_requested", "publishing"}:
-            job["activityEvents"] = get_activity_events(job_id)
-        else:
-            clear_activity_events(
-                job_id,
-                preserve_sequence=status == "review_required",
-            )
-            job["activityEvents"] = []
+        job["activityEvents"] = get_activity_events(job_id)
         return job
 
     def get_latest_job(self, classroom_id: str) -> dict:
@@ -532,7 +523,6 @@ class CurriculumAgentOrchestrator:
             "publicationStatus": "draft",
         })
         db.agent_execution_steps.delete_many({"generationJobId": job_id})
-        clear_activity_events(job_id)
         return {"status": "deleted", "id": job_id}
 
     def get_activity_batch(
@@ -561,10 +551,6 @@ class CurriculumAgentOrchestrator:
             "status": status,
             "events": get_activity_events(job_id, after_sequence, None if terminal else limit),
         }
-
-    @staticmethod
-    def clear_activity(job_id: str, preserve_sequence: bool = False) -> None:
-        clear_activity_events(job_id, preserve_sequence)
 
     def review(self, classroom_id: str, job_id: str, faculty_id: str, action: str, feedback: str, modules: list[dict] | None, video_decisions: list[dict]) -> dict:
         job = db.agent_generation_jobs.find_one({"_id": job_id, "classroomId": classroom_id, "createdBy": faculty_id})
