@@ -122,6 +122,9 @@ def reset_db():
         classrooms=InMemoryCollection(),
         classroom_modules=InMemoryCollection(),
         classroom_curriculum_topics=InMemoryCollection(),
+        classroom_lectures=InMemoryCollection(),
+        classroom_lecture_progress=InMemoryCollection(),
+        agent_video_references=InMemoryCollection(),
         classroom_assessments=InMemoryCollection(),
         classroom_submissions=InMemoryCollection(),
         classroom_posts=InMemoryCollection(),
@@ -170,6 +173,68 @@ def _published_topic_for(student):
     main.publish_classroom_curriculum(classroom["id"], _user("faculty-1"))
     main.join_classroom({"joinCode": classroom["joinCode"]}, student)
     return classroom, module, topic
+
+
+def test_delete_ai_recommended_lecture_removes_video_reference_and_progress():
+    reset_db()
+    classroom_id = "class-1"
+    video_url = "https://www.youtube.com/watch?v=generated-video"
+    main.db.classrooms.insert_one({"_id": classroom_id, "ownerId": "faculty-1"})
+    main.db.classroom_lectures.insert_one({
+        "_id": "lecture-1",
+        "classroomId": classroom_id,
+        "videoUrl": video_url,
+        "sourceType": "AI_RECOMMENDED",
+        "generationJobId": "job-1",
+    })
+    main.db.classroom_lecture_progress.insert_one({"_id": "progress-1", "lectureId": "lecture-1"})
+    main.db.agent_video_references.insert_one({
+        "_id": "video-reference-1",
+        "classroomId": classroom_id,
+        "generationJobId": "job-1",
+        "videoUrl": video_url,
+    })
+
+    result = main.delete_classroom_lecture(classroom_id, "lecture-1", _user("faculty-1"))
+
+    assert result == {"deleted": True, "id": "lecture-1"}
+    assert main.db.classroom_lectures.docs == []
+    assert main.db.classroom_lecture_progress.docs == []
+    assert main.db.agent_video_references.docs == []
+
+
+def test_delete_published_video_reference_removes_its_lecture():
+    reset_db()
+    classroom_id = "class-1"
+    video_url = "https://www.youtube.com/watch?v=generated-video"
+    main.db.classrooms.insert_one({"_id": classroom_id, "ownerId": "faculty-1"})
+    main.db.classroom_lectures.insert_one({
+        "_id": "lecture-1",
+        "classroomId": classroom_id,
+        "videoUrl": video_url,
+        "sourceType": "AI_RECOMMENDED",
+        "generationJobId": "job-1",
+    })
+    main.db.classroom_lecture_progress.insert_one({"_id": "progress-1", "lectureId": "lecture-1"})
+    main.db.agent_video_references.insert_one({
+        "_id": "video-reference-1",
+        "classroomId": classroom_id,
+        "generationJobId": "job-1",
+        "approvalStatus": "approved",
+        "publicationStatus": "published",
+        "videoUrl": video_url,
+    })
+
+    result = main.delete_published_curriculum_video(
+        classroom_id,
+        "video-reference-1",
+        _user("faculty-1"),
+    )
+
+    assert result == {"deleted": True, "id": "video-reference-1"}
+    assert main.db.classroom_lectures.docs == []
+    assert main.db.classroom_lecture_progress.docs == []
+    assert main.db.agent_video_references.docs == []
 
 
 def _fake_revision_lesson(*args, **kwargs):
@@ -353,12 +418,59 @@ def test_legacy_missing_curriculum_status_infers_published_state():
         "position": 0,
         "published": True,
     })
+    main.db.agent_video_references.insert_one({
+        "_id": "legacy-video",
+        "classroomId": classroom_id,
+        "moduleId": "draft_module_0_Legacy module",
+        "title": "Legacy course video",
+        "videoUrl": "https://youtube.com/watch?v=legacy",
+        "description": "Previously approved video",
+        "discoveryMetadata": {"moduleTitle": "Legacy module"},
+        "approvalStatus": "approved",
+        "publicationStatus": "published",
+    })
+    main.db.agent_video_references.insert_one({
+        "_id": "unassigned-video",
+        "classroomId": classroom_id,
+        "moduleId": "draft_module_1_Missing module",
+        "title": "Additional course video",
+        "videoUrl": "https://youtube.com/watch?v=additional",
+        "discoveryMetadata": {"moduleTitle": "Missing module"},
+        "approvalStatus": "approved",
+        "publicationStatus": "published",
+    })
+    main.db.agent_video_references.insert_one({
+        "_id": "draft-video",
+        "classroomId": classroom_id,
+        "moduleId": "draft_module_2_Draft",
+        "title": "Unpublished recommendation",
+        "videoUrl": "https://youtube.com/watch?v=draft",
+        "discoveryMetadata": {"moduleTitle": "Missing module"},
+        "approvalStatus": "pending",
+        "publicationStatus": "draft",
+    })
 
     result = main.get_classroom_curriculum(classroom_id, student)
 
     assert result["status"] == "published"
     assert result["version"] == 2
     assert [topic["id"] for topic in result["modules"][0]["topics"]] == ["legacy-published-topic"]
+    assert result["publishedVideos"] == [
+        {
+            "id": "legacy-video",
+            "title": "Legacy course video",
+            "description": "Previously approved video",
+            "videoUrl": "https://youtube.com/watch?v=legacy",
+            "moduleId": "legacy-module",
+        },
+        {
+            "id": "unassigned-video",
+            "title": "Additional course video",
+            "description": "",
+            "videoUrl": "https://youtube.com/watch?v=additional",
+            "moduleId": None,
+        },
+    ]
     assert "joinCode" not in result["classroom"]
 
 

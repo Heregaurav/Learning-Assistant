@@ -185,8 +185,6 @@ export default function ClassroomInsights({ classroomId, canEdit, user }: Props)
               <div className="mt-4 grid gap-4">
                 {lectureAnalytics.lectures.map((lec) => {
                   const isExpanded = Boolean(expandedLectureIds[lec.lectureId]);
-                  const incompleteCount = lec.inProgressCount + lec.notStartedCount;
-
                   return (
                     <article
                       key={lec.lectureId}

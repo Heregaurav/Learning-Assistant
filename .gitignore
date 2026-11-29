@@ -35,6 +35,7 @@ htmlcov/
 # Existing local-only project content
 document.md
 docs/
+/backend/tests/
 interview-preparation/
 
 # Logs and operating-system metadata
@@ -42,3 +43,4 @@ interview-preparation/
 .DS_Store
 Thumbs.db
 backend/test
+backend/evaluation_results/

@@ -16,6 +16,8 @@ import type {
   CurriculumTopic,
   Lesson,
   SavedSession,
+  CurriculumAgentJob,
+  CurriculumAgentValidationResult,
 } from "../types";
 
 const BASE = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000").replace(/\/+$/, "");
@@ -54,8 +56,30 @@ export const MSG: Record<string, string> = {
   network: "Unable to connect to the server.",
   database_unavailable: "The database is unavailable right now.",
   missing_api_key: "Add the selected provider API key to backend/.env.",
+  curriculum_agent_missing_api_key: "Add the dedicated CURRICULUM_AGENT_API_KEY to backend/.env.",
+  curriculum_agent_invalid_output: "The curriculum-agent model returned an invalid curriculum structure.",
   retest_limit: "You have used all 3 retests for this topic.",
 };
+
+function getApiErrorMessage(detail: unknown, fallback: string): string {
+  if (Array.isArray(detail)) {
+    const issues = detail.flatMap((issue) => {
+      if (typeof issue !== "object" || issue === null) return [];
+      const record = issue as { loc?: unknown; msg?: unknown };
+      if (typeof record.msg !== "string") return [];
+      const location = Array.isArray(record.loc)
+        ? record.loc.filter((part): part is string | number => typeof part === "string" || typeof part === "number")
+        : [];
+      return [`${location.filter((part) => part !== "body").join(".") || "Request"}: ${record.msg}`];
+    });
+    if (issues.length) return `Invalid request — ${issues.join("; ")}`;
+  }
+  if (typeof detail === "object" && detail !== null && "message" in detail) {
+    const message = (detail as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return fallback;
+}
 
 async function req<T>(
   path: string,
@@ -78,13 +102,14 @@ async function req<T>(
     if (!r.ok) {
       const b = await r.json().catch(() => ({}));
       const code = b?.detail?.code ?? `http_${r.status}`;
+      const message = getApiErrorMessage(b?.detail, "Request failed.");
       if (r.status === 401 && code === "auth_required") {
         clearCsrfToken();
         window.dispatchEvent(new Event("curiosity:session-expired"));
       }
       throw new ApiError(
         code,
-        MSG[code] ?? b?.detail?.message ?? "Request failed.",
+        MSG[code] ?? message,
       );
     }
     return (await r.json()) as T;
@@ -285,6 +310,12 @@ export const deleteCurriculumTopic = (classroomId: string, topicId: string) =>
     method: "DELETE",
   });
 
+export const deletePublishedCurriculumVideo = (classroomId: string, videoId: string) =>
+  req<{ deleted: boolean; id: string }>(
+    `${classroomPath(classroomId)}/curriculum/videos/${encodeURIComponent(videoId)}`,
+    { method: "DELETE" },
+  );
+
 export const publishClassroomCurriculum = (classroomId: string) =>
   req<{ status: string; version: number }>(`${classroomPath(classroomId)}/curriculum/publish`, {
     method: "POST",
@@ -416,20 +447,91 @@ export const evaluateClassroomSubmission = (classroomId: string, assessmentId: s
     return result;
   });
 
-export const generateClassroomCurriculum = (
+export const generateCurriculumAgent = (
   classroomId: string,
-  payload: { prompt: string; provider?: string; model?: string },
+  payload: { prompt: string; sourceMaterialIds?: string[] },
 ) =>
-  req<{
-    modules: {
-      title: string;
-      description?: string;
-      topics: Omit<CurriculumTopic, "id">[];
-    }[];
-  }>(`/api/classrooms/${encodeURIComponent(classroomId)}/curriculum/generate`, {
+  req<CurriculumAgentJob>(`${classroomPath(classroomId)}/curriculum/agent/generate`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
+
+export const generateCurriculumAgentMultipart = async (
+  classroomId: string,
+  prompt: string,
+  files: File[],
+) => {
+  const form = new FormData();
+  form.append("prompt", prompt);
+  files.forEach((file) => form.append("files", file));
+  const response = await fetch(
+    apiUrl(`${classroomPath(classroomId)}/curriculum/agent/generate-multipart`),
+    {
+      method: "POST",
+      credentials: "include",
+      headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {},
+      body: form,
+    },
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new ApiError(body?.detail?.code ?? `http_${response.status}`, body?.detail?.message ?? "Request failed.");
+  }
+  return (await response.json()) as CurriculumAgentJob;
+};
+
+export const getCurriculumAgentJob = (classroomId: string, jobId: string) =>
+  req<CurriculumAgentJob>(`${classroomPath(classroomId)}/curriculum/agent/jobs/${encodeURIComponent(jobId)}`);
+
+export const deleteCurriculumAgentDraft = (classroomId: string, jobId: string) =>
+  req<{ deleted: boolean; id: string }>(
+    `${classroomPath(classroomId)}/curriculum/agent/jobs/${encodeURIComponent(jobId)}`,
+    { method: "DELETE" },
+  );
+
+export const getLatestCurriculumAgentJob = (classroomId: string) =>
+  req<CurriculumAgentJob | { status: "not_found" }>(
+    `${classroomPath(classroomId)}/curriculum/agent/jobs/latest`,
+  );
+
+export const streamCurriculumAgentEvents = (classroomId: string, jobId: string) =>
+  new EventSource(
+    apiUrl(`${classroomPath(classroomId)}/curriculum/agent/jobs/${encodeURIComponent(jobId)}/events`),
+    { withCredentials: true },
+  );
+
+export const getCurriculumAgentResults = (classroomId: string, jobId: string) =>
+  req<{
+    status: string;
+    generatedOutput?: CurriculumAgentJob["generatedOutput"];
+    validationResult?: CurriculumAgentValidationResult;
+    videos: CurriculumAgentJob["videos"];
+  }>(`${classroomPath(classroomId)}/curriculum/agent/jobs/${encodeURIComponent(jobId)}/results`);
+
+export const reviewCurriculumAgentJob = (
+  classroomId: string,
+  jobId: string,
+  payload: {
+    action: "approve" | "reject" | "request_changes";
+    feedback?: string;
+    modules?: { title: string; description?: string; topics: Omit<CurriculumTopic, "id">[] }[];
+    videoDecisions?: { videoUrl: string; approved: boolean; title?: string }[];
+  },
+) =>
+  req<CurriculumAgentJob>(
+    `${classroomPath(classroomId)}/curriculum/agent/jobs/${encodeURIComponent(jobId)}/review`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+
+export const resumeCurriculumAgentJob = (
+  classroomId: string,
+  jobId: string,
+  payload: Parameters<typeof reviewCurriculumAgentJob>[2],
+) =>
+  req<CurriculumAgentJob>(
+    `${classroomPath(classroomId)}/curriculum/agent/jobs/${encodeURIComponent(jobId)}/resume`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
 
 export const applyClassroomCurriculumDraft = (
   classroomId: string,

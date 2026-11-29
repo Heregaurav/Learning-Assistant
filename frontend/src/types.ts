@@ -140,8 +140,82 @@ export type CurriculumModule = {
 export type ClassroomCurriculum = {
   classroom: Classroom;
   modules: CurriculumModule[];
+  publishedVideos?: {
+    id: string;
+    title: string;
+    description?: string;
+    videoUrl: string;
+    moduleId?: string | null;
+  }[];
   status?: "draft" | "published";
   version?: number;
+};
+
+export type CurriculumAgentVideo = {
+  id?: string;
+  moduleId: string | null;
+  videoId?: string;
+  videoUrl: string;
+  title: string;
+  channelName?: string;
+  thumbnailUrl?: string;
+  duration?: string;
+  description?: string;
+  validationStatus: string;
+  approvalStatus: "pending" | "approved" | "rejected";
+  publicationStatus: "draft" | "published";
+};
+
+export type CurriculumAgentValidationResult = {
+  curriculum?: Record<string, unknown>;
+  video?: {
+    status?: string;
+    issues?: string[];
+    warnings?: string[];
+  };
+};
+
+export type CurriculumAgentActivityEvent = {
+  executionId: string;
+  classroomId: string;
+  userId: string;
+  sequence: number;
+  eventType:
+    | "execution_queued"
+    | "execution_started"
+    | "step_started"
+    | "step_completed"
+    | "step_failed"
+    | "approval_required"
+    | "approval_submitted"
+    | "execution_completed"
+    | "execution_failed"
+    | "execution_rejected";
+  stepId: string;
+  stepName: string;
+  status: "queued" | "running" | "completed" | "failed" | "waiting_approval" | "publishing" | "rejected";
+  message: string;
+  details: Record<string, unknown>;
+  timestamp: string;
+  durationMs?: number | null;
+};
+
+export type CurriculumAgentJob = {
+  id: string;
+  classroomId: string;
+  status: "queued" | "running" | "review_required" | "changes_requested" | "publishing" | "published" | "completed" | "rejected" | "failed";
+  currentStage: string;
+  inputMetadata: Record<string, unknown>;
+  executionPlan: { step: string; status: string }[];
+  generatedOutput?: {
+    curriculum: { modules: { title: string; description?: string; topics: Omit<CurriculumTopic, "id">[] }[] };
+    videos: Record<string, unknown>[];
+    reflection: Record<string, unknown>;
+  };
+  validationResult?: CurriculumAgentValidationResult;
+  errorDetails?: { code: string; message: string };
+  activityEvents?: CurriculumAgentActivityEvent[];
+  videos: CurriculumAgentVideo[];
 };
 
 export type AdaptivePathItem = {
@@ -298,6 +372,9 @@ export type ClassroomLecture = {
   completionThreshold: number;
   position: number;
   trackingSupported: boolean;
+  sourceType?: "FACULTY_UPLOADED" | "FACULTY_EXTERNAL" | "AI_RECOMMENDED";
+  moduleId?: string;
+  generationJobId?: string;
   createdBy?: string;
   createdAt?: string;
   updatedAt?: string;

@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowRight, ArrowUp, BookOpen, CheckCircle2, Clock3, RotateCcw, Search, FileText, Plus, Sparkles, X } from "lucide-react";
-import { completeAdaptiveRevision, createAdaptiveRetest, generateAdaptiveRevision, getClassroomCurriculum, getClassroomTopicSessions, getSession, learnStream, ApiError, MSG, learnDocument } from "../lib/api";
+import { completeAdaptiveRevision, createAdaptiveRetest, generateAdaptiveRevision, getClassroomCurriculum, getClassroomLectures, getClassroomTopicSessions, getSession, learnStream, ApiError, MSG, learnDocument } from "../lib/api";
 import { validateLesson } from "../lib/validate";
-import type { AdaptiveRevisionTask, AdaptivePathItem, ClassroomTopicSession, Lesson as L, Lesson as LessonData } from "../types";
+import type { AdaptiveRevisionTask, AdaptivePathItem, ClassroomLecture, ClassroomTopicSession, Lesson as L, Lesson as LessonData } from "../types";
 import Lesson from "../components/Lesson";
 import { ErrorState, LoadingState } from "../components/States";
+import ClassroomVideoLinks from "../components/ClassroomVideoLinks";
 
 type S =
   | { s: "idle" }
   | { s: "loading"; stage: string }
   | { s: "error"; msg: string }
-  | { s: "success"; id: string; lesson: L; source?: "topic" | "document"; document?: { title?: string; filename?: string }; initialAnswers?: Record<string, string> };
+  | { s: "success"; id: string; lesson: L; source?: "topic" | "document"; initialAnswers?: Record<string, string> };
 
 const PROVIDERS = [
   {
@@ -33,6 +34,7 @@ type LearnProps = {
   classroomId?: string;
   curriculumTopicId?: string;
   classroomOnly?: boolean;
+  classroomLectures?: ClassroomLecture[];
   revisionTasks?: AdaptiveRevisionTask[];
   revisionHistory?: AdaptiveRevisionTask[];
   topicStatus?: AdaptivePathItem["status"];
@@ -42,6 +44,7 @@ export default function Learn({
   classroomId: embeddedClassroomId,
   curriculumTopicId: embeddedTopicId,
   classroomOnly = false,
+  classroomLectures: providedClassroomLectures,
   revisionTasks = [],
   revisionHistory = [],
   topicStatus,
@@ -53,6 +56,10 @@ export default function Learn({
     ? { classroomId, curriculumTopicId }
     : undefined;
   const [classroomTopicTitle, setClassroomTopicTitle] = useState("");
+  const [classroomModuleId, setClassroomModuleId] = useState("");
+  const [classroomModuleTitle, setClassroomModuleTitle] = useState("");
+  const [classroomLectures, setClassroomLectures] = useState<ClassroomLecture[]>(providedClassroomLectures ?? []);
+  const [lectureError, setLectureError] = useState("");
   const [topicSessions, setTopicSessions] = useState<ClassroomTopicSession[]>([]);
   const [historyError, setHistoryError] = useState("");
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -86,7 +93,6 @@ export default function Learn({
       .map((task) => [task.id, revisionOverrides[task.id] ?? task]),
   ).values()];
   const activeRevisionTasks = topicRevisionTasks.filter((task) => task.status !== "mastered");
-  const masteredRevisionTasks = topicRevisionTasks.filter((task) => task.status === "mastered" && task.revisionContent);
 
   useEffect(() => {
     setRevisionExpanded(false);
@@ -95,6 +101,30 @@ export default function Learn({
     setRevisionOverrides({});
     setRevisionAttempt(null);
   }, [classroomId, curriculumTopicId]);
+
+  useEffect(() => {
+    if (providedClassroomLectures !== undefined) {
+      setClassroomLectures(providedClassroomLectures);
+      setLectureError("");
+      return;
+    }
+    if (!classroomId) {
+      setClassroomLectures([]);
+      setLectureError("");
+      return;
+    }
+    let cancelled = false;
+    getClassroomLectures(classroomId)
+      .then((lectures) => {
+        if (!cancelled) setClassroomLectures(lectures);
+      })
+      .catch((reason) => {
+        if (!cancelled) setLectureError((reason as Error).message || "Unable to load classroom videos.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [classroomId, providedClassroomLectures]);
 
   const prepareRevision = async (task: AdaptiveRevisionTask) => {
     if (!classroomId) return;
@@ -141,6 +171,8 @@ export default function Learn({
   };
 
   useEffect(() => {
+    setClassroomModuleId("");
+    setClassroomModuleTitle("");
     if (!classroomId || !curriculumTopicId) return;
     let cancelled = false;
     setState({ s: "idle" });
@@ -149,12 +181,15 @@ export default function Learn({
     setHistoryLoading(true);
     getClassroomCurriculum(classroomId)
       .then((curriculum) => {
-        const topic = curriculum.modules
-          .flatMap((module) => module.topics)
-          .find((item) => item.id === curriculumTopicId);
-        if (!topic) throw new Error("This topic is not part of the published classroom curriculum.");
+        const module = curriculum.modules.find((item) =>
+          item.topics.some((topic) => topic.id === curriculumTopicId),
+        );
+        const topic = module?.topics.find((item) => item.id === curriculumTopicId);
+        if (!module || !topic) throw new Error("This topic is not part of the published classroom curriculum.");
         if (cancelled) return;
         setClassroomTopicTitle(topic.title);
+        setClassroomModuleId(module.id);
+        setClassroomModuleTitle(module.title);
         setText(topic.title);
       })
       .catch((reason) => {
@@ -233,7 +268,6 @@ export default function Learn({
         id: result.sessionId,
         lesson,
         source: "document",
-        document: result.document,
       });
     } catch (e) {
       if (id !== reqId.current) return;
@@ -423,6 +457,13 @@ export default function Learn({
           </div>
         )}
       </section>
+      {classroomId && lectureError && <p role="alert" className="mt-4 text-sm text-red-200">{lectureError}</p>}
+      {classroomId && curriculumTopicId && classroomModuleId && (
+        <ClassroomVideoLinks
+          lectures={classroomLectures.filter((lecture) => lecture.moduleId === classroomModuleId)}
+          title={`Videos for ${classroomModuleTitle}`}
+        />
+      )}
       {classroomOnly && curriculumTopicId && (
         <section className="mt-6 border-y border-primary/20 py-4" aria-labelledby="topic-search-history-heading">
           <div className="flex items-end justify-between gap-3">
@@ -529,7 +570,6 @@ export default function Learn({
           lesson={state.lesson}
           sessionId={state.id}
           source={state.source}
-          documentMeta={state.document}
           initialAnswers={state.initialAnswers}
         />
       )}

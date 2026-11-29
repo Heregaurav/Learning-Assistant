@@ -172,6 +172,24 @@ class CurriculumDraftApplyIn(BaseModel):
     modules: List[CurriculumDraftModuleIn] = Field(min_length=1, max_length=30)
 
 
+class AgentVideoDecisionIn(BaseModel):
+    videoUrl: str = Field(min_length=1, max_length=2000)
+    approved: bool
+    title: Optional[str] = Field(default=None, max_length=200)
+
+
+class CurriculumAgentGenerateIn(BaseModel):
+    prompt: str = Field(min_length=10, max_length=20000)
+    sourceMaterialIds: List[str] = Field(default_factory=list, max_length=50)
+
+
+class CurriculumAgentReviewIn(BaseModel):
+    action: Literal["approve", "reject", "request_changes"]
+    feedback: str = Field(default="", max_length=10000)
+    modules: Optional[List[CurriculumDraftModuleIn]] = None
+    videoDecisions: List[AgentVideoDecisionIn] = Field(default_factory=list, max_length=200)
+
+
 class ClassroomAssessmentIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     kind: Literal["assignment", "quiz", "test", "practice", "curiosity"]

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import json
@@ -42,6 +43,8 @@ from models import (
     CurriculumMaterialIn,
     CurriculumModuleIn,
     CurriculumTopicIn,
+    CurriculumAgentGenerateIn,
+    CurriculumAgentReviewIn,
     GoogleAuthIn,
     LearnIn,
     RefineIn,
@@ -49,6 +52,7 @@ from models import (
 )
 from video_helper import parse_video_url
 from llm import generate_curriculum, generate_lesson, generate_retest_quiz, refine_lesson, LLMError
+from agents.curriculum_agent.orchestrator import CurriculumAgentOrchestrator
 from document_processor.service import DocumentProcessingService
 from document_processor.parser import EmptyDocumentError, UnsupportedDocumentError
 from mastery import build_classroom_analytics, build_student_progress
@@ -91,6 +95,7 @@ if SESSION_COOKIE_SAMESITE == "none" and not SESSION_COOKIE_SECURE:
     raise ValueError("SameSite=None cookies require SESSION_COOKIE_SECURE=true.")
 CLASSROOM_UNDO_SECONDS = 5
 _classroom_delete_timers: dict[str, Timer] = {}
+curriculum_agent = CurriculumAgentOrchestrator()
 
 
 def session_cookie_settings():
@@ -596,7 +601,13 @@ def get_classroom_curriculum(classroom_id: str, user: dict):
     editor = _classroom_editor(classroom, user)
     visible = curriculum_status == "published" or editor
     if not visible:
-        return {"classroom": classroom, "modules": [], "status": curriculum_status, "version": classroom.get("curriculumVersion", 0)}
+        return {
+            "classroom": classroom,
+            "modules": [],
+            "publishedVideos": [],
+            "status": curriculum_status,
+            "version": classroom.get("curriculumVersion", 0),
+        }
 
     modules = list(db.classroom_modules.find({"classroomId": classroom_id}))
     modules.sort(key=lambda row: row.get("position", 0))
@@ -611,6 +622,11 @@ def get_classroom_curriculum(classroom_id: str, user: dict):
         module_topics.sort(key=lambda row: row.get("position", 0))
 
     result = []
+    module_ids_by_title = {
+        str(module.get("title") or "").strip().casefold(): module["_id"]
+        for module in modules
+        if str(module.get("title") or "").strip()
+    }
     for module in modules:
         module_topics = topics_by_module[module["_id"]]
         result.append({
@@ -618,7 +634,34 @@ def get_classroom_curriculum(classroom_id: str, user: dict):
             "position": module.get("position", 0),
             "topics": [{**{k: v for k, v in topic.items() if k != "_id"}, "id": topic["_id"]} for topic in module_topics if editor or topic.get("published", False)],
         })
-    return {"classroom": classroom, "modules": result, "status": curriculum_status, "version": classroom.get("curriculumVersion", 0)}
+
+    published_videos = []
+    if curriculum_status == "published":
+        video_references = db.agent_video_references.find({
+            "classroomId": classroom_id,
+            "approvalStatus": "approved",
+            "publicationStatus": "published",
+        })
+        for video in video_references:
+            if video.get("moduleId") in module_ids:
+                continue
+            metadata = video.get("discoveryMetadata") or {}
+            module_title = str(metadata.get("moduleTitle") or "").strip()
+            published_videos.append({
+                "id": video["_id"],
+                "title": video.get("title") or module_title or "Curriculum video",
+                "description": video.get("description") or "",
+                "videoUrl": video.get("videoUrl") or "",
+                "moduleId": module_ids_by_title.get(module_title.casefold()),
+            })
+
+    return {
+        "classroom": classroom,
+        "modules": result,
+        "publishedVideos": published_videos,
+        "status": curriculum_status,
+        "version": classroom.get("curriculumVersion", 0),
+    }
 
 
 def create_curriculum_module(classroom_id: str, payload: CurriculumModuleIn, user: dict):
@@ -1311,7 +1354,6 @@ def _record_written_assessment_evidence(
     score: float,
     concept_scores: dict[str, float],
     activity_status: str,
-    user: dict,
 ):
     topic_id = assessment.get("topicId")
     if not topic_id:
@@ -1463,7 +1505,7 @@ def grade_classroom_submission(classroom_id: str, assessment_id: str, submission
         raise err(400, "invalid_score", "Score cannot exceed the assessment maximum marks.")
     db.classroom_submissions.update_one({"_id": submission_id}, {"$set": {"score": payload.score, "feedback": payload.feedback.strip(), "released": payload.release, "status": "graded", "evaluationStatus": "faculty_graded", "gradedBy": user["id"], "gradedAt": now()}})
     _record_written_assessment_evidence(
-        classroom_id, assessment, submission, payload.score, {}, "faculty_graded", user
+        classroom_id, assessment, submission, payload.score, {}, "faculty_graded"
     )
     return {"id": submission_id, "score": payload.score, "released": payload.release}
 
@@ -1489,7 +1531,6 @@ def evaluate_classroom_submission(classroom_id: str, assessment_id: str, submiss
         result["score"],
         result["conceptScores"],
         "complete",
-        user,
     )
     return result
 
@@ -2426,6 +2467,231 @@ def generate_classroom_curriculum_route(
         raise err(504 if exc.code == "timeout" else 502, exc.code, exc.message)
 
 
+@app.post("/api/classrooms/{classroom_id}/curriculum/agent/generate")
+def generate_curriculum_agent_route(
+    classroom_id: str,
+    body: CurriculumAgentGenerateIn,
+    user: dict = Depends(current_user),
+):
+    require_classroom_editor(classroom_id, user)
+    return curriculum_agent.start(
+        classroom_id,
+        user["id"],
+        body.prompt,
+        body.sourceMaterialIds,
+        background=True,
+    )
+
+
+@app.post("/api/classrooms/{classroom_id}/curriculum/agent/generate-multipart")
+async def generate_curriculum_agent_multipart_route(
+    classroom_id: str,
+    prompt: str = Form(...),
+    files: list[UploadFile] = File(default=[]),
+    user: dict = Depends(current_user),
+):
+    require_classroom_editor(classroom_id, user)
+    material_ids: list[str] = []
+    for upload in files:
+        if upload.filename and len(upload.filename) > 255:
+            raise err(400, "invalid_filename", "The uploaded filename is too long.")
+        content = await upload.read()
+        if len(content) > 25 * 1024 * 1024:
+            raise err(413, "file_too_large", "Each upload must be 25 MB or smaller.")
+        material_id = f"mat_{uuid.uuid4().hex[:16]}"
+        clean_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", upload.filename)
+        storage_dir = os.path.join(MATERIALS_STORAGE_DIR, f"classroom_{classroom_id}")
+        os.makedirs(storage_dir, exist_ok=True)
+        storage_path = os.path.join(storage_dir, f"{material_id}_{clean_filename}")
+        with open(storage_path, "wb") as destination:
+            destination.write(content)
+        db.classroom_materials.insert_one({
+            "_id": material_id,
+            "classroomId": classroom_id,
+            "title": upload.filename or "Source material",
+            "description": "Uploaded for curriculum agent generation",
+            "filename": upload.filename,
+            "fileType": upload.content_type or "application/octet-stream",
+            "fileSize": len(content),
+            "storagePath": str(storage_path),
+            "uploadedBy": user["id"],
+            "createdAt": now_iso(),
+            "updatedAt": now_iso(),
+        })
+        material_ids.append(material_id)
+    return curriculum_agent.start(
+        classroom_id,
+        user["id"],
+        prompt,
+        material_ids,
+        background=True,
+    )
+
+
+@app.get("/api/classrooms/{classroom_id}/curriculum/agent/jobs/latest")
+def get_latest_curriculum_agent_job_route(classroom_id: str, user: dict = Depends(current_user)):
+    require_classroom_editor(classroom_id, user)
+    return curriculum_agent.get_latest_job(classroom_id)
+
+
+@app.get("/api/classrooms/{classroom_id}/curriculum/agent/jobs/{job_id}")
+def get_curriculum_agent_job_route(
+    classroom_id: str,
+    job_id: str,
+    user: dict = Depends(current_user),
+):
+    require_classroom_editor(classroom_id, user)
+    job = curriculum_agent.get_job(classroom_id, job_id)
+    if job.get("status") == "not_found":
+        raise err(404, "not_found", "Curriculum agent job not found.")
+    return job
+
+
+@app.get("/api/classrooms/{classroom_id}/curriculum/agent/jobs/{job_id}/events")
+def stream_curriculum_agent_events_route(
+    classroom_id: str,
+    job_id: str,
+    request: Request,
+    user: dict = Depends(current_user),
+):
+    require_classroom_editor(classroom_id, user)
+    job = curriculum_agent.get_job(classroom_id, job_id)
+    if job.get("status") == "not_found":
+        raise err(404, "not_found", "Curriculum agent job not found.")
+
+    try:
+        initial_sequence = max(0, int(request.headers.get("last-event-id", "0")))
+    except ValueError:
+        initial_sequence = 0
+
+    def read_batch(sequence: int):
+        with session_scope():
+            return curriculum_agent.get_activity_batch(classroom_id, job_id, sequence)
+
+    async def stream_events():
+        sequence = initial_sequence
+        yield "retry: 1500\n\n"
+        while not await request.is_disconnected():
+            batch = await run_in_threadpool(read_batch, sequence)
+            if batch is None:
+                yield "event: stream_error\ndata: {\"message\":\"This curriculum-agent run is no longer available.\"}\n\n"
+                return
+            for event in batch["events"]:
+                sequence = event["sequence"]
+                yield (
+                    f"id: {sequence}\n"
+                    "event: activity\n"
+                    f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
+                )
+            if batch["status"] in {
+                "review_required",
+                "completed",
+                "published",
+                "rejected",
+                "failed",
+                "changes_requested",
+            }:
+                curriculum_agent.clear_activity(
+                    job_id,
+                    preserve_sequence=batch["status"] in {"review_required", "changes_requested"},
+                )
+                return
+            if not batch["events"]:
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        stream_events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/classrooms/{classroom_id}/curriculum/agent/jobs/{job_id}/results")
+def get_curriculum_agent_results_route(
+    classroom_id: str,
+    job_id: str,
+    user: dict = Depends(current_user),
+):
+    require_classroom_editor(classroom_id, user)
+    job = curriculum_agent.get_job(classroom_id, job_id)
+    if job.get("status") == "not_found":
+        raise err(404, "not_found", "Curriculum agent job not found.")
+    return {
+        "status": job.get("status"),
+        "generatedOutput": job.get("generatedOutput"),
+        "validationResult": job.get("validationResult"),
+        "videos": job.get("videos"),
+    }
+
+
+@app.delete("/api/classrooms/{classroom_id}/curriculum/agent/jobs/{job_id}")
+def delete_curriculum_agent_draft_route(
+    classroom_id: str,
+    job_id: str,
+    user: dict = Depends(current_user),
+):
+    require_classroom_editor(classroom_id, user)
+    result = curriculum_agent.delete_draft(classroom_id, job_id, user["id"])
+    if result.get("status") == "not_found":
+        raise err(404, "not_found", "Curriculum agent draft not found.")
+    if result.get("status") == "not_deletable":
+        raise err(409, "draft_not_deletable", "Only an unapproved curriculum draft can be deleted.")
+    return {"deleted": True, "id": job_id}
+
+
+@app.post("/api/classrooms/{classroom_id}/curriculum/agent/jobs/{job_id}/review")
+def review_curriculum_agent_job_route(
+    classroom_id: str,
+    job_id: str,
+    body: CurriculumAgentReviewIn,
+    user: dict = Depends(current_user),
+):
+    require_classroom_editor(classroom_id, user)
+    modules = [module.model_dump() for module in body.modules] if body.modules is not None else None
+    result = curriculum_agent.review(
+        classroom_id,
+        job_id,
+        user["id"],
+        body.action,
+        body.feedback,
+        modules,
+        [decision.model_dump() for decision in body.videoDecisions],
+    )
+    if result.get("status") == "not_found":
+        raise err(404, "not_found", "Curriculum agent job not found.")
+    if body.action == "approve" and result.get("status") == "published":
+        classroom = db.classrooms.find_one({"_id": classroom_id})
+        if classroom:
+            _refresh_published_student_paths(classroom_id, classroom)
+    return result
+
+
+@app.post("/api/classrooms/{classroom_id}/curriculum/agent/jobs/{job_id}/resume")
+def resume_curriculum_agent_job_route(
+    classroom_id: str,
+    job_id: str,
+    body: CurriculumAgentReviewIn,
+    user: dict = Depends(current_user),
+):
+    return review_curriculum_agent_job_route(classroom_id, job_id, body, user)
+
+
+@app.post("/api/classrooms/{classroom_id}/curriculum/agent/jobs/{job_id}/publish")
+def publish_curriculum_agent_job_route(
+    classroom_id: str,
+    job_id: str,
+    body: CurriculumAgentReviewIn,
+    user: dict = Depends(current_user),
+):
+    if body.action != "approve":
+        raise err(400, "approval_required", "Explicit faculty approval is required before publication.")
+    return review_curriculum_agent_job_route(classroom_id, job_id, body, user)
+
+
 @app.post("/api/classrooms/{classroom_id}/curriculum/draft")
 def apply_classroom_curriculum_draft_route(
     classroom_id: str,
@@ -2820,6 +3086,7 @@ def create_classroom_lecture(classroom_id: str, payload: ClassroomLectureIn, use
         "completionThreshold": max(1, min(100, payload.completionThreshold)),
         "position": pos,
         "trackingSupported": info["trackingSupported"],
+        "sourceType": "FACULTY_EXTERNAL" if info["platform"] in {"youtube", "vimeo", "gdrive", "direct"} else "FACULTY_UPLOADED",
         "createdBy": user["id"],
         "createdAt": now(),
         "updatedAt": now(),
@@ -2831,7 +3098,7 @@ def create_classroom_lecture(classroom_id: str, payload: ClassroomLectureIn, use
 
 
 def list_classroom_lectures(classroom_id: str, user: dict):
-    classroom = get_classroom(classroom_id, user)
+    get_classroom(classroom_id, user)
     lectures = list(db.classroom_lectures.find({"classroomId": classroom_id}))
     lectures.sort(key=lambda l: (l.get("position", 0), l.get("createdAt", now())))
 
@@ -2843,6 +3110,7 @@ def list_classroom_lectures(classroom_id: str, user: dict):
     for l in lectures:
         item = {k: v for k, v in l.items() if k != "_id"}
         item["id"] = l["_id"]
+        item.setdefault("sourceType", "FACULTY_UPLOADED")
         if item.get("platform") == "gdrive":
             item["trackingSupported"] = True
         p = progress_by_lecture.get(l["_id"])
@@ -2908,14 +3176,53 @@ def update_classroom_lecture(classroom_id: str, lecture_id: str, payload: Classr
     return res
 
 
+def _delete_classroom_lecture_record(classroom_id: str, lecture: dict):
+    lecture_id = lecture["_id"]
+    db.classroom_lectures.delete_one({"_id": lecture_id, "classroomId": classroom_id})
+    db.classroom_lecture_progress.delete_many({"lectureId": lecture_id})
+    if lecture.get("sourceType") == "AI_RECOMMENDED" and lecture.get("generationJobId"):
+        db.agent_video_references.delete_many({
+            "classroomId": classroom_id,
+            "generationJobId": lecture["generationJobId"],
+            "videoUrl": lecture.get("videoUrl"),
+        })
+
+
 def delete_classroom_lecture(classroom_id: str, lecture_id: str, user: dict):
     require_classroom_editor(classroom_id, user)
     lecture = db.classroom_lectures.find_one({"_id": lecture_id, "classroomId": classroom_id})
     if not lecture:
         raise err(404, "not_found", "Lecture not found.")
-    db.classroom_lectures.delete_one({"_id": lecture_id})
-    db.classroom_lecture_progress.delete_many({"lectureId": lecture_id})
+    _delete_classroom_lecture_record(classroom_id, lecture)
     return {"deleted": True, "id": lecture_id}
+
+
+def delete_published_curriculum_video(classroom_id: str, video_id: str, user: dict):
+    require_classroom_editor(classroom_id, user)
+    video = db.agent_video_references.find_one({
+        "_id": video_id,
+        "classroomId": classroom_id,
+        "approvalStatus": "approved",
+        "publicationStatus": "published",
+    })
+    if not video:
+        raise err(404, "not_found", "Published curriculum video not found.")
+
+    video_url = str(video.get("videoUrl") or "").strip()
+    if video_url:
+        lecture_query = {
+            "classroomId": classroom_id,
+            "videoUrl": video_url,
+            "sourceType": "AI_RECOMMENDED",
+        }
+        if video.get("generationJobId"):
+            lecture_query["generationJobId"] = video["generationJobId"]
+        lecture = db.classroom_lectures.find_one(lecture_query)
+        if lecture:
+            _delete_classroom_lecture_record(classroom_id, lecture)
+
+    db.agent_video_references.delete_one({"_id": video_id, "classroomId": classroom_id})
+    return {"deleted": True, "id": video_id}
 
 
 def record_lecture_progress(classroom_id: str, lecture_id: str, payload: ClassroomLectureProgressIn, user: dict):
@@ -3142,6 +3449,11 @@ def update_classroom_lecture_route(
 @app.delete("/api/classrooms/{classroom_id}/lectures/{lecture_id}")
 def delete_classroom_lecture_route(classroom_id: str, lecture_id: str, user: dict = Depends(current_user)):
     return delete_classroom_lecture(classroom_id, lecture_id, user)
+
+
+@app.delete("/api/classrooms/{classroom_id}/curriculum/videos/{video_id}")
+def delete_published_curriculum_video_route(classroom_id: str, video_id: str, user: dict = Depends(current_user)):
+    return delete_published_curriculum_video(classroom_id, video_id, user)
 
 
 @app.post("/api/classrooms/{classroom_id}/lectures/{lecture_id}/progress")

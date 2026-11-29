@@ -2,7 +2,10 @@ import json, os, re
 from dotenv import load_dotenv
 from openai import APIError, OpenAI, APITimeoutError, APIConnectionError, RateLimitError
 from pydantic import ValidationError
-from models import Lesson, QuizQuestion
+try:
+    from models import Lesson, QuizQuestion
+except ModuleNotFoundError:
+    from backend.models import Lesson, QuizQuestion
 
 load_dotenv()
 

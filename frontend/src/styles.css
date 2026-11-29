@@ -1772,11 +1772,22 @@ blockquote {
   color: rgba(241, 239, 223, 0.62);
 }
 .prisma-auth-shell .learn-composer .provider-select select {
-  min-width: 105px;
-  border: 0;
-  background: transparent;
-  padding: 7px 22px 7px 4px;
-  font-size: 0.78rem;
+  width: 11rem;
+  min-width: 8rem;
+  min-height: 40px;
+  flex: 0 1 auto;
+  border: 1px solid rgba(225, 224, 204, 0.3);
+  border-radius: 999px;
+  background-color: rgba(16, 16, 16, 0.92);
+  color: #f1efdf;
+  color-scheme: dark;
+  padding: 7px 16px 7px 12px;
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+.prisma-auth-shell .learn-composer .provider-select select option {
+  background: #171717;
+  color: #f1efdf;
 }
 .prisma-auth-shell .learn-submit {
   display: grid;
@@ -1868,6 +1879,7 @@ blockquote {
   }
   .prisma-auth-shell .provider-select select {
     min-width: 0;
+    width: 100%;
     flex: 1;
   }
   .prisma-auth-shell main > .list .row.link {
@@ -2595,6 +2607,19 @@ blockquote {
 }
 .prisma-auth-shell.is-plain .learn-composer-tools {
   border-top-color: #dedbd2;
+}
+.prisma-auth-shell.is-plain .learn-composer .provider-select {
+  color: #46575e;
+}
+.prisma-auth-shell.is-plain .learn-composer .provider-select select {
+  border-color: #aab5b1;
+  background-color: #fffefa;
+  color: #202a30;
+  color-scheme: light;
+}
+.prisma-auth-shell.is-plain .learn-composer .provider-select select option {
+  background: #fffefa;
+  color: #202a30;
 }
 .prisma-auth-shell.is-plain .learn-submit,
 .prisma-auth-shell.is-plain .btn:not(.ghost) {

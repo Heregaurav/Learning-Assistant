@@ -15,3 +15,8 @@ pypdfium2
 python-docx
 python-pptx
 rapidocr_onnxruntime
+matplotlib>=3.8
+langchain>=0.3,<1.0
+langchain-openai>=0.2,<1.0
+langgraph>=0.2,<1.0
+langgraph-checkpoint-postgres>=2.0,<4.0

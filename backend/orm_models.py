@@ -412,6 +412,7 @@ class ClassroomLecture(Base):
     __table_args__ = (
         Index("ix_lectures_class_position", "classroomId", "position"),
         Index("ix_lectures_class_created", "classroomId", "createdAt"),
+        Index("ix_lectures_class_module", "classroomId", "moduleId"),
     )
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
@@ -425,6 +426,9 @@ class ClassroomLecture(Base):
     completionThreshold: Mapped[int] = mapped_column(Integer, default=100)
     position: Mapped[int] = mapped_column(Integer, default=0)
     trackingSupported: Mapped[bool] = mapped_column(Boolean, default=True)
+    sourceType: Mapped[str | None] = mapped_column(String(40))
+    moduleId: Mapped[str | None] = mapped_column(ForeignKey("curriculum_modules.id", ondelete="SET NULL"))
+    generationJobId: Mapped[str | None] = mapped_column(ForeignKey("agent_generation_jobs.id", ondelete="SET NULL"))
     createdBy: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     createdAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updatedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -450,3 +454,100 @@ class ClassroomLectureProgress(Base):
     completedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     createdAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updatedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentGenerationJob(Base):
+    __tablename__ = "agent_generation_jobs"
+    __table_args__ = (
+        Index("ix_agent_jobs_class_created", "classroomId", "createdAt"),
+        Index("ix_agent_jobs_status_created", "status", "createdAt"),
+    )
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    classroomId: Mapped[str] = mapped_column(ForeignKey("classrooms.id", ondelete="CASCADE"), nullable=False)
+    curriculumId: Mapped[str | None] = mapped_column(String(255))
+    createdBy: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    status: Mapped[str] = mapped_column(String(40), default="queued", index=True)
+    currentStage: Mapped[str] = mapped_column(String(80), default="input_validation")
+    inputMetadata: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    executionPlan: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    executionState: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    generatedOutput: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    validationResult: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    errorDetails: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    createdAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updatedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentExecutionStep(Base):
+    __tablename__ = "agent_execution_steps"
+    __table_args__ = (
+        Index("ix_agent_steps_job_started", "generationJobId", "startedAt"),
+    )
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    generationJobId: Mapped[str] = mapped_column(ForeignKey("agent_generation_jobs.id", ondelete="CASCADE"), nullable=False)
+    stepType: Mapped[str] = mapped_column(String(80), nullable=False)
+    toolName: Mapped[str | None] = mapped_column(String(120))
+    inputMetadata: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    outputMetadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    executionStatus: Mapped[str] = mapped_column(String(40), default="running")
+    retryCount: Mapped[int] = mapped_column(Integer, default=0)
+    errorMessage: Mapped[str | None] = mapped_column(Text)
+    startedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentExecutionEvent(Base):
+    __tablename__ = "agent_execution_events"
+    __table_args__ = (
+        UniqueConstraint("generationJobId", "sequence", name="uq_agent_event_job_sequence"),
+        Index("ix_agent_events_job_sequence", "generationJobId", "sequence"),
+    )
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    generationJobId: Mapped[str] = mapped_column(ForeignKey("agent_generation_jobs.id", ondelete="CASCADE"), nullable=False)
+    classroomId: Mapped[str] = mapped_column(ForeignKey("classrooms.id", ondelete="CASCADE"), nullable=False)
+    createdBy: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    eventType: Mapped[str] = mapped_column(String(40), nullable=False)
+    stepId: Mapped[str] = mapped_column(String(120), nullable=False)
+    stepName: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(40), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    durationMs: Mapped[int | None] = mapped_column(Integer)
+
+
+class AgentVideoReference(Base):
+    __tablename__ = "agent_video_references"
+    __table_args__ = (
+        UniqueConstraint("classroomId", "moduleId", "videoUrl", "generationJobId", name="uq_agent_video_reference"),
+        Index("ix_agent_videos_class_module", "classroomId", "moduleId"),
+        Index("ix_agent_videos_status", "publicationStatus", "approvalStatus"),
+    )
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    classroomId: Mapped[str] = mapped_column(ForeignKey("classrooms.id", ondelete="CASCADE"), nullable=False)
+    curriculumId: Mapped[str | None] = mapped_column(String(255))
+    moduleId: Mapped[str] = mapped_column(String(255), nullable=False)
+    videoId: Mapped[str | None] = mapped_column(String(255))
+    videoUrl: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, default="")
+    channelName: Mapped[str | None] = mapped_column(Text)
+    thumbnailUrl: Mapped[str | None] = mapped_column(Text)
+    duration: Mapped[str | None] = mapped_column(String(40))
+    description: Mapped[str | None] = mapped_column(Text)
+    sourceType: Mapped[str] = mapped_column(String(40), default="AI_RECOMMENDED")
+    discoveryMetadata: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    relevanceScore: Mapped[float | None] = mapped_column(Float)
+    validationStatus: Mapped[str] = mapped_column(String(40), default="pending")
+    approvalStatus: Mapped[str] = mapped_column(String(40), default="pending")
+    publicationStatus: Mapped[str] = mapped_column(String(40), default="draft")
+    createdBy: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    generationJobId: Mapped[str] = mapped_column(ForeignKey("agent_generation_jobs.id", ondelete="CASCADE"), nullable=False)
+    publishedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    createdAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updatedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

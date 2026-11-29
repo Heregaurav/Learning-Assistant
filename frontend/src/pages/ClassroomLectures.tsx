@@ -2,7 +2,6 @@ import { FormEvent, MouseEvent as ReactMouseEvent, useEffect, useRef, useState }
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowRight,
   Check,
   CheckCircle2,
   Clock,
@@ -16,7 +15,6 @@ import {
   Image as ImageIcon,
   LoaderCircle,
   Maximize2,
-  Minus,
   Pause,
   Pencil,
   Play,
@@ -24,10 +22,7 @@ import {
   RotateCcw,
   RotateCw,
   Search,
-  Sliders,
   Trash2,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -44,7 +39,7 @@ import {
   uploadClassroomMaterial,
   validateLectureUrl,
 } from "../lib/api";
-import type { ClassroomLecture, ClassroomMaterial, Role } from "../types";
+import type { ClassroomLecture, ClassroomMaterial } from "../types";
 
 declare global {
   interface Window {
@@ -56,7 +51,6 @@ declare global {
 type Props = {
   classroomId: string;
   canEdit: boolean;
-  user: { id: string; role?: Role } | null;
 };
 
 const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -100,7 +94,7 @@ function getFileIcon(filename: string, fileType: string) {
   return <File className="text-primary" size={20} />;
 }
 
-export default function ClassroomLectures({ classroomId, canEdit, user }: Props) {
+export default function ClassroomLectures({ classroomId, canEdit }: Props) {
   const [activeSection, setActiveSection] = useState<"lectures" | "materials">("lectures");
   const [lectures, setLectures] = useState<ClassroomLecture[]>([]);
   const [materials, setMaterials] = useState<ClassroomMaterial[]>([]);

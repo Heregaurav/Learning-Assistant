@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
   Copy,
   Eye,
   GraduationCap,
@@ -12,7 +11,6 @@ import {
   Plus,
   Search,
   Shield,
-  ShieldAlert,
   ShieldCheck,
   Trash2,
   UserCheck,

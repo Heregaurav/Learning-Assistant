@@ -9,12 +9,11 @@ type Props = {
   sessionId: string;
   initialAnswers?: Record<string, string>;
   source?: "topic" | "document";
-  documentMeta?: { title?: string; filename?: string };
   quizOnly?: boolean;
 };
 const TABS = ["Explanation", "Flashcards", "Quiz"] as const;
 
-export default function Lesson({ lesson, sessionId, initialAnswers, source, documentMeta, quizOnly = false }: Props) {
+export default function Lesson({ lesson, sessionId, initialAnswers, source, quizOnly = false }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Explanation");
   const [viewed, setViewed] = useState<Set<string>>(new Set());
   const [currentLesson, setCurrentLesson] = useState(lesson);

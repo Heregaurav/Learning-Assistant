@@ -7,28 +7,101 @@ import {
   applyClassroomCurriculumDraft,
   CLASSROOM_PROGRESS_UPDATED,
   deleteClassroom,
+  deleteClassroomLecture,
   deleteCurriculumModule,
   deleteCurriculumTopic,
+  deleteCurriculumAgentDraft,
+  deletePublishedCurriculumVideo,
   getClassroomCurriculum,
+  getClassroomLectures,
   getClassroomProgress,
-  generateClassroomCurriculum,
   publishClassroomCurriculum,
   updateClassroom,
+  generateCurriculumAgent,
+  generateCurriculumAgentMultipart,
+  getCurriculumAgentJob,
+  getLatestCurriculumAgentJob,
+  reviewCurriculumAgentJob,
+  streamCurriculumAgentEvents,
 } from "../lib/api";
 import ClassworkPanel from "./ClassworkPanel";
 import ClassroomInsights from "./ClassroomInsights";
 import ClassroomStream from "./ClassroomStream";
 import ClassroomLectures from "./ClassroomLectures";
 import ClassroomPeople from "../components/ClassroomPeople";
+import ClassroomVideoLinks from "../components/ClassroomVideoLinks";
+import AgentActivityPanel from "../components/AgentActivityPanel";
 import Learn from "./Learn";
 import { SkeletonClassroom } from "../components/Skeletons";
-import type { ClassroomCurriculum, ClassroomProgress, CurriculumTopic, Role } from "../types";
+import type { ClassroomCurriculum, ClassroomLecture, ClassroomProgress, CurriculumMaterial, CurriculumTopic, CurriculumAgentActivityEvent, CurriculumAgentJob, Role } from "../types";
 
 type Props = {
   user: { id: string; role?: Role } | null;
 };
 
-type CurriculumDeleteTarget = { kind: "module" | "topic"; id: string; name: string };
+type CurriculumDeleteTarget = {
+  kind: "module" | "topic" | "video" | "agent_draft";
+  id: string;
+  name: string;
+  videoSource?: "lecture" | "reference";
+  videoUrl?: string;
+};
+
+type AgentDraftModule = NonNullable<CurriculumAgentJob["generatedOutput"]>["curriculum"]["modules"][number];
+type SavedDraftModule = {
+  title: string;
+  description: string;
+  topics: Omit<CurriculumTopic, "id">[];
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeAgentDraftModules(modules: AgentDraftModule[]) {
+  let skippedMaterials = 0;
+  const normalizedModules: SavedDraftModule[] = modules.map((module) => ({
+    title: module.title,
+    description: module.description ?? "",
+    topics: module.topics.map((topic) => ({
+      ...topic,
+      description: topic.description ?? "",
+      learningObjectives: topic.learningObjectives ?? [],
+      prerequisites: topic.prerequisites ?? [],
+      concepts: topic.concepts ?? [],
+      materials: (Array.isArray(topic.materials) ? topic.materials : []).flatMap((rawMaterial): CurriculumMaterial[] => {
+        const material: unknown = rawMaterial;
+        if (!isRecord(material)) {
+          skippedMaterials += 1;
+          return [];
+        }
+
+        const kind = material.kind;
+        const title = typeof material.title === "string" ? material.title.trim() : "";
+        const content = typeof material.content === "string" ? material.content : "";
+        if (!title || title.length > 160 || content.length > 20000) {
+          skippedMaterials += 1;
+          return [];
+        }
+        if (kind === "note") return [{ kind, title, content }];
+        const link = typeof material.url === "string" ? material.url.trim() : "";
+        if (kind === "link" && link.length > 0 && link.length <= 2000) {
+          try {
+            const url = new URL(link);
+            if (url.protocol === "http:" || url.protocol === "https:") {
+              return [{ kind, title, content, url: link }];
+            }
+          } catch {
+            // Invalid optional links are omitted instead of rejecting the entire draft.
+          }
+        }
+        skippedMaterials += 1;
+        return [];
+      }),
+    })),
+  }));
+  return { modules: normalizedModules, skippedMaterials };
+}
 
 export default function ClassroomDetail({ user }: Props) {
   const { classroomId = "" } = useParams();
@@ -50,6 +123,8 @@ export default function ClassroomDetail({ user }: Props) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
   const [progress, setProgress] = useState<ClassroomProgress | null>(null);
+  const [classroomLectures, setClassroomLectures] = useState<ClassroomLecture[]>([]);
+  const [lectureError, setLectureError] = useState("");
   const [selectedTopicId, setSelectedTopicId] = useState("");
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
   const [publishing, setPublishing] = useState(false);
@@ -72,13 +147,56 @@ export default function ClassroomDetail({ user }: Props) {
   const [draft, setDraft] = useState<{ modules: { title: string; description?: string; topics: Omit<CurriculumTopic, "id">[] }[] } | null>(null);
   const [generating, setGenerating] = useState(false);
   const [applyingDraft, setApplyingDraft] = useState(false);
+  const [draftAddedToCurriculum, setDraftAddedToCurriculum] = useState(false);
   const applyingDraftRef = useRef(false);
+  const [agentFiles, setAgentFiles] = useState<File[]>([]);
+  const [agentJob, setAgentJob] = useState<CurriculumAgentJob | null>(null);
+  const [activityConnectionStatus, setActivityConnectionStatus] = useState<"connecting" | "connected" | "reconnecting" | "closed" | "error">("closed");
+  const agentJobIdRef = useRef<string | null>(null);
+
+  const saveAgentJob = (job: CurriculumAgentJob | null) => {
+    agentJobIdRef.current = job?.id ?? null;
+    setAgentJob((current) => {
+      if (!job) return null;
+      const activityEvents = job.activityEvents?.length
+        ? job.activityEvents
+        : current?.id === job.id
+          ? current.activityEvents
+          : undefined;
+      return activityEvents?.length ? { ...job, activityEvents } : job;
+    });
+    const modules = job?.generatedOutput?.curriculum?.modules;
+    if (modules?.length) setDraft({ modules });
+  };
 
   const canEdit = Boolean(
     user &&
       (user.role === "ADMIN" || data?.classroom.ownerId === user.id),
   );
   const canDelete = Boolean(user && data?.classroom.ownerId === user.id);
+  const isDraftSaved = Boolean(
+    draftAddedToCurriculum ||
+      (data &&
+        draft?.modules.length &&
+        draft.modules.every((draftModule) => {
+          const savedModule = data.modules.find(
+            (module) => module.title.trim().toLowerCase() === draftModule.title.trim().toLowerCase(),
+          );
+          return savedModule && draftModule.topics.every((draftTopic) =>
+            savedModule.topics.some(
+              (topic) => topic.title.trim().toLowerCase() === draftTopic.title.trim().toLowerCase(),
+            ),
+          );
+        })),
+  );
+  const curriculumValidation = agentJob?.validationResult?.curriculum;
+  const curriculumIssues = Array.isArray(curriculumValidation?.issues)
+    ? curriculumValidation.issues.filter((issue): issue is string => typeof issue === "string")
+    : [];
+  const videoValidation = agentJob?.validationResult?.video;
+  const videoWarnings = Array.isArray(videoValidation?.warnings)
+    ? videoValidation.warnings.filter((warning): warning is string => typeof warning === "string")
+    : [];
   const tabs = canEdit
     ? [
         { id: "learn", label: "Learn" },
@@ -162,6 +280,115 @@ export default function ClassroomDetail({ user }: Props) {
 
   useEffect(() => {
     void refresh();
+  }, [classroomId]);
+
+  useEffect(() => {
+    agentJobIdRef.current = null;
+    setAgentJob(null);
+    setDraft(null);
+    setActivityConnectionStatus("closed");
+  }, [classroomId]);
+
+  useEffect(() => {
+    if (!canEdit) return;
+    let cancelled = false;
+    getLatestCurriculumAgentJob(classroomId)
+      .then((job) => {
+        if (cancelled || agentJobIdRef.current) return;
+        if (job.status === "not_found") {
+          setAgentJob(null);
+          return;
+        }
+        saveAgentJob(job);
+        if (job.status === "review_required") setDraftAddedToCurriculum(false);
+      })
+      .catch((reason) => {
+        if (!cancelled) setError((reason as Error).message || "Unable to restore the latest curriculum-agent run.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [classroomId, canEdit]);
+
+  useEffect(() => {
+    if (!agentJob || !["queued", "running", "publishing"].includes(agentJob.status)) {
+      setActivityConnectionStatus("closed");
+      return;
+    }
+
+    const source = streamCurriculumAgentEvents(classroomId, agentJob.id);
+    setActivityConnectionStatus("connecting");
+    const handleActivity = (rawEvent: Event) => {
+      let event: CurriculumAgentActivityEvent;
+      try {
+        event = JSON.parse((rawEvent as MessageEvent<string>).data) as CurriculumAgentActivityEvent;
+      } catch {
+        setActivityConnectionStatus("error");
+        source.close();
+        return;
+      }
+      setAgentJob((current) => {
+        if (!current || current.id !== event.executionId) return current;
+        const bySequence = new Map((current.activityEvents ?? []).map((item) => [item.sequence, item]));
+        bySequence.set(event.sequence, event);
+        return { ...current, activityEvents: [...bySequence.values()].sort((left, right) => left.sequence - right.sequence) };
+      });
+      if (["approval_required", "execution_completed", "execution_failed", "execution_rejected"].includes(event.eventType)) {
+        void getCurriculumAgentJob(classroomId, agentJob.id)
+          .then((job) => {
+            if (agentJobIdRef.current === job.id) saveAgentJob(job);
+          })
+          .catch((reason) => setError((reason as Error).message || "Unable to refresh the completed curriculum-agent run."));
+      }
+    };
+    const handleStreamError = (rawEvent: Event) => {
+      let message = "The live curriculum-agent activity stream is unavailable.";
+      try {
+        const payload = JSON.parse((rawEvent as MessageEvent<string>).data) as { message?: unknown };
+        if (typeof payload.message === "string") message = payload.message;
+      } catch {
+        // Keep the generic message when the server sends malformed error details.
+      }
+      setActivityConnectionStatus("error");
+      setError(message);
+      source.close();
+    };
+    source.onopen = () => setActivityConnectionStatus("connected");
+    source.onerror = () => {
+      setActivityConnectionStatus("reconnecting");
+      void getCurriculumAgentJob(classroomId, agentJob.id)
+        .then((job) => {
+          if (agentJobIdRef.current === job.id) saveAgentJob(job);
+        })
+        .catch((reason) => {
+          setActivityConnectionStatus("error");
+          setError((reason as Error).message || "Unable to recover the curriculum-agent activity connection.");
+        });
+    };
+    source.addEventListener("activity", handleActivity);
+    source.addEventListener("stream_error", handleStreamError);
+
+    return () => {
+      source.removeEventListener("activity", handleActivity);
+      source.removeEventListener("stream_error", handleStreamError);
+      source.close();
+    };
+  }, [classroomId, agentJob?.id, agentJob?.status]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setClassroomLectures([]);
+    setLectureError("");
+    getClassroomLectures(classroomId)
+      .then((lectures) => {
+        if (!cancelled) setClassroomLectures(lectures);
+      })
+      .catch((reason) => {
+        if (!cancelled) setLectureError((reason as Error).message || "Unable to load classroom videos.");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [classroomId]);
 
   useEffect(() => {
@@ -320,12 +547,56 @@ export default function ClassroomDetail({ user }: Props) {
   const publishCurriculum = async () => {
     setPublishing(true);
     setError("");
+    const shouldPublishAgentDraft = Boolean(
+      agentJob?.status === "review_required" && isDraftSaved && draft,
+    );
     try {
-      await publishClassroomCurriculum(classroomId);
-      setNotice("Curriculum published. Students can now begin their learning paths.");
+      if (shouldPublishAgentDraft && agentJob && draft) {
+        setAgentJob((current) => current?.id === agentJob.id
+          ? { ...current, status: "publishing" }
+          : current);
+        const { modules } = normalizeAgentDraftModules(draft.modules);
+        const result = await reviewCurriculumAgentJob(classroomId, agentJob.id, {
+          action: "approve",
+          modules,
+          videoDecisions: agentJob.videos.map((video) => ({
+            videoUrl: video.videoUrl,
+            approved: true,
+            title: video.title,
+          })),
+        });
+        saveAgentJob(result);
+        if (result.status !== "published") {
+          throw new Error(result.errorDetails?.message || "The approved curriculum did not finish publishing.");
+        }
+        if (result.videos.some(
+          (video) => video.approvalStatus !== "approved" || video.publicationStatus !== "published",
+        )) {
+          throw new Error("The curriculum was published, but some generated videos were not published.");
+        }
+        setNotice(result.videos.length
+          ? "Curriculum and video recommendations published. Students can now begin their learning paths."
+          : "Curriculum published. No relevant videos were found; students can now begin their learning paths.");
+        try {
+          setClassroomLectures(await getClassroomLectures(classroomId));
+          setLectureError("");
+        } catch (reason) {
+          setLectureError((reason as Error).message || "Published, but classroom videos could not be refreshed.");
+        }
+      } else {
+        await publishClassroomCurriculum(classroomId);
+        setNotice("Curriculum published. Students can now begin their learning paths.");
+      }
       await refresh({ silent: true });
     } catch (reason) {
       setError((reason as Error).message || "Unable to publish curriculum.");
+      if (shouldPublishAgentDraft && agentJob) {
+        try {
+          saveAgentJob(await getCurriculumAgentJob(classroomId, agentJob.id));
+        } catch (refreshReason) {
+          setError(`${(reason as Error).message || "Publishing failed."} ${(refreshReason as Error).message || "Unable to refresh the agent run."}`);
+        }
+      }
     } finally {
       setPublishing(false);
     }
@@ -335,7 +606,17 @@ export default function ClassroomDetail({ user }: Props) {
     setGenerating(true);
     setError("");
     try {
-      setDraft(await generateClassroomCurriculum(classroomId, { prompt: curriculumPrompt }));
+      const job = agentFiles.length
+        ? await generateCurriculumAgentMultipart(classroomId, curriculumPrompt, agentFiles)
+        : await generateCurriculumAgent(classroomId, { prompt: curriculumPrompt });
+      saveAgentJob(job);
+      setDraftAddedToCurriculum(false);
+      if (job.status === "failed") {
+        throw new Error(job.errorDetails?.message || "Curriculum-agent generation failed.");
+      }
+      setNotice(job.status === "review_required"
+        ? "Agent draft is ready for faculty review."
+        : "Curriculum agent is processing the request.");
     } catch (reason) {
       setError((reason as Error).message || "Unable to generate curriculum draft.");
     } finally {
@@ -344,28 +625,21 @@ export default function ClassroomDetail({ user }: Props) {
   };
 
   const addDraftToCurriculum = async () => {
-    if (!draft || applyingDraftRef.current) return;
+    if (!draft || applyingDraftRef.current || draftAddedToCurriculum) return;
     applyingDraftRef.current = true;
     setApplyingDraft(true);
     try {
       setError("");
-      const updatedCurriculum = await applyClassroomCurriculumDraft(classroomId, {
-        modules: draft.modules.map((module) => ({
-          title: module.title,
-          description: module.description ?? "",
-          topics: module.topics.map((topic) => ({
-            ...topic,
-            description: topic.description ?? "",
-            learningObjectives: topic.learningObjectives ?? [],
-            prerequisites: topic.prerequisites ?? [],
-            concepts: topic.concepts ?? [],
-            materials: topic.materials ?? [],
-          })),
-        })),
-      });
+      const { modules, skippedMaterials } = normalizeAgentDraftModules(draft.modules);
+      if (!modules.length || modules.some((module) => !module.topics.length)) {
+        throw new Error("The generated draft needs at least one topic in every module before it can be saved.");
+      }
+      const updatedCurriculum = await applyClassroomCurriculumDraft(classroomId, { modules });
       setData(updatedCurriculum);
-      setDraft(null);
-      setNotice("AI draft added as editable curriculum content. Review it before publishing.");
+      setDraftAddedToCurriculum(true);
+      setNotice(skippedMaterials
+        ? `Draft saved. ${skippedMaterials} invalid optional material${skippedMaterials === 1 ? " was" : "s were"} skipped.`
+        : "Draft saved. Publish it using the button above when you are ready.");
     } catch (reason) {
       setError((reason as Error).message || "Unable to add curriculum draft.");
     } finally {
@@ -398,7 +672,7 @@ export default function ClassroomDetail({ user }: Props) {
           return next;
         });
         setData((current) => current ? { ...current, modules: current.modules.filter((module) => module.id !== target.id) } : current);
-      } else {
+      } else if (target.kind === "topic") {
         await deleteCurriculumTopic(classroomId, target.id);
         if (selectedTopicId === target.id) setSelectedTopicId("");
         setData((current) => current ? {
@@ -408,9 +682,34 @@ export default function ClassroomDetail({ user }: Props) {
             topics: module.topics.filter((topic) => topic.id !== target.id),
           })),
         } : current);
+      } else if (target.kind === "video") {
+        if (target.videoSource === "reference") {
+          await deletePublishedCurriculumVideo(classroomId, target.id);
+        } else {
+          await deleteClassroomLecture(classroomId, target.id);
+        }
+        if (target.videoUrl) {
+          setClassroomLectures((current) => current.filter((lecture) => lecture.videoUrl !== target.videoUrl));
+          setData((current) => current ? {
+            ...current,
+            publishedVideos: (current.publishedVideos ?? []).filter((video) => video.videoUrl !== target.videoUrl),
+          } : current);
+        }
+      } else {
+        await deleteCurriculumAgentDraft(classroomId, target.id);
+        if (agentJobIdRef.current === target.id) {
+          saveAgentJob(null);
+          setDraft(null);
+          setDraftAddedToCurriculum(false);
+        }
       }
       setCurriculumDeleteTarget(null);
-      showCurriculumDeleteFeedback("success", `${target.kind === "module" ? "Module" : "Topic"} deleted.`);
+      showCurriculumDeleteFeedback(
+        "success",
+        target.kind === "agent_draft"
+          ? "AI draft deleted. Saved classroom curriculum was not changed."
+          : `${target.kind === "module" ? "Module" : target.kind === "topic" ? "Topic" : "Video"} deleted.`,
+      );
     } catch (reason) {
       setCurriculumDeleteTarget(null);
       showCurriculumDeleteFeedback("error", (reason as Error).message || `Unable to delete this ${target.kind}.`);
@@ -563,6 +862,9 @@ export default function ClassroomDetail({ user }: Props) {
 
       {error && <div role="alert" className="mt-4 rounded-lg border border-red-400/40 bg-red-950/40 p-3 text-sm text-red-100">{error}</div>}
       {notice && <p role="status" className="mt-4 text-sm text-emerald-200">{notice}</p>}
+      {lectureError && (activeTab === "learn" || activeTab === "curriculum") && (
+        <p role="alert" className="mt-4 text-sm text-red-200">{lectureError}</p>
+      )}
 
       {activeTab === "overview" && canEdit && (
         <section className="mt-6 grid gap-4 sm:grid-cols-3">
@@ -584,8 +886,112 @@ export default function ClassroomDetail({ user }: Props) {
           <label className="grid gap-1 text-xs text-primary/75">Generate curriculum draft with AI
             <textarea value={curriculumPrompt} onChange={(event) => setCurriculumPrompt(event.target.value)} placeholder="Paste syllabus, course goals, or curriculum notes" className="min-h-24 rounded-lg border border-primary/25 bg-black/40 px-3 py-2 text-sm" />
           </label>
+          <label className="grid gap-1 text-xs text-primary/75">Optional source documents (PDF, DOCX, PPTX, TXT, or Markdown)
+            <input
+              type="file"
+              multiple
+              accept=".pdf,.docx,.pptx,.txt,.md,.markdown"
+              onChange={(event) => setAgentFiles(Array.from(event.target.files ?? []))}
+              className="rounded-lg border border-primary/25 bg-black/40 px-3 py-2 text-sm"
+            />
+          </label>
           <button type="button" onClick={() => void generateDraft()} disabled={generating || curriculumPrompt.trim().length < 10} className="w-fit rounded-lg border border-primary/40 px-4 py-2 text-sm text-primary disabled:opacity-40">{generating ? "Generating draft…" : "Generate draft"}</button>
-          {draft && <div className="border-l-2 border-primary/40 pl-4 text-sm"><p className="font-medium">Draft preview: {draft.modules.length} modules</p><ul className="mt-2 grid gap-1 text-primary/75">{draft.modules.map((module) => <li key={module.title}>{module.title} · {module.topics.length} topics</li>)}</ul><button type="button" onClick={() => void addDraftToCurriculum()} disabled={applyingDraft} aria-busy={applyingDraft} className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-black disabled:cursor-wait disabled:opacity-60">{applyingDraft ? "Adding draft…" : "Add draft for review"}</button></div>}
+          {agentJob && (
+            ["queued", "running", "review_required", "changes_requested", "publishing"].includes(agentJob.status) ||
+            Boolean(agentJob.activityEvents?.length)
+          ) && <AgentActivityPanel job={agentJob} connectionStatus={activityConnectionStatus} />}
+          {draft && <div className="border-l-2 border-primary/40 pl-4 text-sm"><p className="font-medium">Draft preview: {draft.modules.length} modules</p><ul className="mt-2 grid gap-1 text-primary/75">{draft.modules.map((module) => <li key={module.title}>{module.title} · {module.topics.length} topics</li>)}</ul>
+            {agentJob?.status === "review_required" && (
+              <div className="mt-3 grid gap-2">
+                <p className="font-medium">AI video recommendations <span className="text-xs font-normal text-primary/55">optional</span></p>
+                {agentJob.videos.length > 0 ? agentJob.videos.map((video) => (
+                    <a key={video.videoUrl} href={video.videoUrl} target="_blank" rel="noreferrer" className="text-primary/80 underline">
+                      {video.title || video.videoUrl}
+                    </a>
+                  )) : (
+                    <p className="text-primary/75">
+                      No verified matches were found. Curriculum validation and publishing can continue without videos.
+                    </p>
+                  )}
+              </div>
+            )}
+            {agentJob?.validationResult && (
+              <section className="mt-4 rounded-xl border border-primary/20 bg-black/25 p-3" aria-label="Agent validation results">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-medium text-[#f2efe8]">Validation checks</h3>
+                    <p className="mt-0.5 text-xs text-primary/60">Curriculum quality is checked separately from optional videos.</p>
+                  </div>
+                  <span className="shrink-0 rounded-full border border-primary/20 px-2 py-1 text-[10px] text-primary/70">Agent review</span>
+                </div>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <div className="rounded-lg border border-primary/15 bg-primary/[0.03] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 font-medium">
+                        {curriculumValidation?.status === "passed"
+                          ? <Check size={14} className="text-emerald-300" aria-hidden="true" />
+                          : <AlertTriangle size={14} className="text-amber-300" aria-hidden="true" />}
+                        Curriculum structure
+                      </span>
+                      <span className="text-xs text-primary/70">
+                        {curriculumValidation?.status === "passed" ? "Passed" : "Needs attention"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-primary/60">
+                      {curriculumIssues.length
+                        ? `${curriculumIssues.length} issue${curriculumIssues.length === 1 ? "" : "s"} found`
+                        : `${draft.modules.length} modules checked`}
+                    </p>
+                    {curriculumIssues.length > 0 && (
+                      <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-amber-100/80">
+                        {curriculumIssues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="rounded-lg border border-primary/15 bg-primary/[0.03] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium">Video recommendations</span>
+                      <span className="text-xs text-primary/70">
+                        {agentJob.videos.length ? `${agentJob.videos.length} verified` : "Optional"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-primary/60">
+                      {agentJob.videos.length
+                        ? "Relevance checks passed for these recommendations."
+                        : "No verified videos; this does not block the curriculum."}
+                    </p>
+                    {videoWarnings.length > 0 && (
+                      <details className="mt-2 text-xs text-primary/70">
+                        <summary className="cursor-pointer underline decoration-primary/30 underline-offset-2">
+                          Search diagnostics ({videoWarnings.length})
+                        </summary>
+                        <ul className="mt-2 list-disc space-y-1 pl-4">
+                          {videoWarnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => void addDraftToCurriculum()} disabled={applyingDraft || isDraftSaved} aria-busy={applyingDraft} className="rounded-lg border border-primary/40 px-4 py-2 text-sm text-primary disabled:cursor-wait disabled:opacity-60">{applyingDraft ? "Saving draft…" : isDraftSaved ? "Draft saved" : "Save draft"}</button>
+              {agentJob?.status === "review_required" && !isDraftSaved && (
+                <button
+                  type="button"
+                  onClick={() => setCurriculumDeleteTarget({
+                    kind: "agent_draft",
+                    id: agentJob.id,
+                    name: "AI generated curriculum draft",
+                  })}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/40 px-3 py-2 text-sm text-red-200 hover:bg-red-950/30"
+                  aria-label="Delete generated curriculum draft"
+                >
+                  <Trash2 size={14} aria-hidden="true" /> Delete draft
+                </button>
+              )}
+            </div>
+          </div>}
         </div>
         <form onSubmit={submitModule} className="mt-4 grid gap-3 border-b border-primary/20 pb-6 md:grid-cols-[1fr_2fr_auto] md:items-end">
           <label className="grid gap-1 text-xs text-primary/80">New module
@@ -736,6 +1142,7 @@ export default function ClassroomDetail({ user }: Props) {
                   classroomId={classroomId}
                   curriculumTopicId={selectedTopicId}
                   classroomOnly
+                  classroomLectures={classroomLectures}
                   revisionTasks={progress?.revisionTasks ?? []}
                   revisionHistory={progress?.revisionHistory ?? []}
                   topicStatus={progress?.learningPath.items.find((item) => item.topicId === selectedTopicId)?.status}
@@ -822,6 +1229,30 @@ export default function ClassroomDetail({ user }: Props) {
                   ))}
                 </div>
 
+                <ClassroomVideoLinks
+                  lectures={[
+                    ...classroomLectures
+                      .filter((lecture) => lecture.moduleId === module.id)
+                      .map((lecture) => ({ ...lecture, recordType: "lecture" as const })),
+                    ...(data.publishedVideos ?? [])
+                      .filter((video) => video.moduleId === module.id)
+                      .map((video) => ({
+                        ...video,
+                        sourceType: "AI_RECOMMENDED" as const,
+                        recordType: "reference" as const,
+                      })),
+                  ]}
+                  title={`Videos for ${module.title}`}
+                  canDelete={canEdit}
+                  onDelete={(video) => setCurriculumDeleteTarget({
+                    kind: "video",
+                    id: video.id,
+                    name: video.title || "Curriculum video",
+                    videoSource: video.recordType ?? "lecture",
+                    videoUrl: video.videoUrl,
+                  })}
+                />
+
                 {canEdit && (
                   <div className="mt-5">
                     <button type="button" onClick={() => setActiveModuleId(activeModuleId === module.id ? "" : module.id)} className="rounded-md border border-primary/25 px-3 py-2 text-xs text-primary hover:bg-primary/10">
@@ -847,9 +1278,27 @@ export default function ClassroomDetail({ user }: Props) {
             ))}
           </div>
         )}
+        <ClassroomVideoLinks
+          lectures={(data.publishedVideos ?? [])
+            .filter((video) => !video.moduleId)
+            .map((video) => ({
+              ...video,
+              sourceType: "AI_RECOMMENDED" as const,
+              recordType: "reference" as const,
+            }))}
+          title="Additional published video recommendations"
+          canDelete={canEdit}
+          onDelete={(video) => setCurriculumDeleteTarget({
+            kind: "video",
+            id: video.id,
+            name: video.title || "Curriculum video",
+            videoSource: video.recordType ?? "lecture",
+            videoUrl: video.videoUrl,
+          })}
+        />
       </section>}
       {activeTab === "classwork" && user && <ClassworkPanel classroomId={classroomId} canEdit={canEdit} />}
-      {activeTab === "lectures" && user && <ClassroomLectures classroomId={classroomId} canEdit={canEdit} user={user} />}
+      {activeTab === "lectures" && user && <ClassroomLectures classroomId={classroomId} canEdit={canEdit} />}
       {activeTab === "stream" && user && <ClassroomStream classroomId={classroomId} canAnnounce={canEdit} />}
       {activeTab === "people" && data && (
         <ClassroomPeople
@@ -905,12 +1354,24 @@ export default function ClassroomDetail({ user }: Props) {
             aria-busy={curriculumDeletePending}
           >
             <div className="classroom-delete-icon" aria-hidden="true"><Trash2 size={20} /></div>
-            <p className="classroom-delete-eyebrow">{curriculumDeleteTarget.kind === "module" ? "Delete module" : "Delete topic"}</p>
+            <p className="classroom-delete-eyebrow">
+              {curriculumDeleteTarget.kind === "module"
+                ? "Delete module"
+                : curriculumDeleteTarget.kind === "topic"
+                  ? "Delete topic"
+                  : curriculumDeleteTarget.kind === "video"
+                    ? "Delete video"
+                    : "Discard AI draft"}
+            </p>
             <h2 id="delete-curriculum-item-title">{curriculumDeleteTarget.name}</h2>
             <p id="delete-curriculum-item-description">
               {curriculumDeleteTarget.kind === "module"
                 ? "This removes the module and its topics from the curriculum. You can undo before deletion completes."
-                : "This removes the topic from the curriculum. You can undo before deletion completes."}
+                : curriculumDeleteTarget.kind === "topic"
+                  ? "This removes the topic from the curriculum. You can undo before deletion completes."
+                  : curriculumDeleteTarget.kind === "video"
+                    ? "This removes the video from this classroom and its module. You can undo before deletion completes."
+                    : "This removes the unapproved AI draft and its pending recommendations. Saved or published classroom curriculum will not be changed."}
             </p>
             {curriculumDeletePending && <p className="curriculum-delete-pending" role="status">{curriculumDeleteStarted ? "Finishing deletion…" : "Deleting in a few seconds. Undo from the notification if you change your mind."}</p>}
             <div className="classroom-delete-actions">

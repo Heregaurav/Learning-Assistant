@@ -1,9 +1,9 @@
 import re
 import urllib.request
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 
-def fetch_video_metadata(platform: str, video_id: str, raw_url: str) -> dict:
+def fetch_video_metadata(platform: str, video_id: str) -> dict:
     metadata = {"durationSeconds": None, "durationMinutes": None, "suggestedTitle": None}
     if platform == "youtube" and video_id:
         try:
@@ -21,7 +21,7 @@ def fetch_video_metadata(platform: str, video_id: str, raw_url: str) -> dict:
                 dur_sec = round(int(approx_match.group(1)) / 1000)
             elif length_match:
                 dur_sec = int(length_match.group(1))
-            elif True:
+            else:
                 iso_match = re.search(r'itemprop="duration" content="PT([^"]+)"', html)
                 if iso_match:
                     iso = iso_match.group(1)
@@ -95,7 +95,7 @@ def parse_video_url(url: str, fetch_meta: bool = True) -> dict:
         match = re.search(pattern, raw_url)
         if match:
             video_id = match.group(1)
-            meta = fetch_video_metadata("youtube", video_id, raw_url) if fetch_meta else {}
+            meta = fetch_video_metadata("youtube", video_id) if fetch_meta else {}
             dur_min = meta.get("durationMinutes")
             dur_msg = f" (detected duration: {dur_min} min)" if dur_min else ""
             return {

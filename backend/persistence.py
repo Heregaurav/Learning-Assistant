@@ -5,12 +5,15 @@ from typing import Any
 
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.inspection import inspect
 from sqlalchemy.orm import load_only
 
-from database import current_session, ping
-from orm_models import (
+try:
+    from database import current_session, ping
+except ModuleNotFoundError:
+    from backend.database import current_session, ping
+try:
+    from orm_models import (
     AdaptiveTask,
     AuthSession,
     Classroom,
@@ -32,7 +35,39 @@ from orm_models import (
     TopicSession,
     TopicPrerequisite,
     User,
+    AgentGenerationJob,
+    AgentExecutionStep,
+    AgentExecutionEvent,
+    AgentVideoReference,
 )
+except ModuleNotFoundError:
+    from backend.orm_models import (
+        AdaptiveTask,
+        AuthSession,
+        Classroom,
+        ClassroomAssessment,
+        ClassroomLecture,
+        ClassroomLectureProgress,
+        ClassroomMaterial,
+        ClassroomMember,
+        ClassroomPost,
+        ClassroomReply,
+        ClassroomSubmission,
+        ConceptPrerequisite,
+        CurriculumModule,
+        CurriculumTopic,
+        LearningEvent,
+        LearningPath,
+        LearningSession,
+        Topic,
+        TopicSession,
+        TopicPrerequisite,
+        User,
+        AgentGenerationJob,
+        AgentExecutionStep,
+        AgentExecutionEvent,
+        AgentVideoReference,
+    )
 
 
 logger = logging.getLogger(__name__)
@@ -54,6 +89,10 @@ COLLECTION_MODELS = {
     "classroom_materials": ClassroomMaterial,
     "classroom_lectures": ClassroomLecture,
     "classroom_lecture_progress": ClassroomLectureProgress,
+    "agent_generation_jobs": AgentGenerationJob,
+    "agent_execution_steps": AgentExecutionStep,
+    "agent_execution_events": AgentExecutionEvent,
+    "agent_video_references": AgentVideoReference,
 }
 
 JSON_FIELDS = {
@@ -67,12 +106,16 @@ JSON_FIELDS = {
     LearningEvent: {"concepts", "conceptResults", "questionResults"},
     LearningPath: {"path"},
     AdaptiveTask: {"conceptIds", "weakQuestionIds", "weakQuestionTexts", "revisionContent", "attemptHistory"},
+    AgentGenerationJob: {"inputMetadata", "executionPlan", "executionState", "generatedOutput", "validationResult", "errorDetails"},
+    AgentExecutionStep: {"inputMetadata", "outputMetadata"},
+    AgentExecutionEvent: {"details"},
+    AgentVideoReference: {"discoveryMetadata"},
 }
 
 DATE_FIELDS = {
     "createdAt", "updatedAt", "completedAt", "firstStudied", "lastStudied", "joinedAt",
     "dueAt", "submittedAt", "gradedAt", "aiEvaluatedAt", "occurredAt", "masteredAt",
-    "revisionCompletedAt", "generationStartedAt", "retestGenerationStartedAt", "orchestratedAt",
+    "revisionCompletedAt", "generationStartedAt", "retestGenerationStartedAt", "orchestratedAt", "timestamp",
     "deleteUntil", "created_at", "expires_at",
 }
 

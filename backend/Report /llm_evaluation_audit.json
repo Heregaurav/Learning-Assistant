@@ -1,0 +1,484 @@
+{
+  "dataset_samples": 9,
+  "duplicate_successful_sample_judge_repetition_keys": 0,
+  "filled_human_scores": 0,
+  "generator_counts": {
+    "gemini:gemini-flash-lite-latest": 1,
+    "groq:qwen/qwen3.8-27b": 8
+  },
+  "historical_primary_cost_estimate_usd": 0.0162618,
+  "human_rows": 9,
+  "invalid_successful_payloads": [],
+  "last_run_config": {
+    "dataset_sample_count": 1,
+    "repetitions": 1,
+    "started_at": "2026-11-05T08:05:29.731601+00:00"
+  },
+  "recomputed_summary": {
+    "dataset_sample_count": 9,
+    "human_agreement": {
+      "primary": {
+        "answer_relevance": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "clarity_coherence": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "completeness": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "factual_correctness": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "faithfulness": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "pedagogical_quality": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        }
+      },
+      "secondary": {
+        "answer_relevance": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "clarity_coherence": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "completeness": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "factual_correctness": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "faithfulness": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "pedagogical_quality": {
+          "method": "quadratic-weighted Cohen's kappa; model repeats averaged then rounded",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        }
+      }
+    },
+    "metric_summaries": {
+      "primary": {
+        "answer_relevance": {
+          "confidence_interval_95": [
+            4.833333333333333,
+            5.0
+          ],
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 1,
+            "5": 17
+          },
+          "label": "Answer relevance",
+          "mean": 4.944444444444445,
+          "n_not_applicable": 0,
+          "n_ratings": 18,
+          "n_samples_scored": 9,
+          "pass_rate": 1.0,
+          "pass_threshold": 4
+        },
+        "clarity_coherence": {
+          "confidence_interval_95": [
+            4.055555555555555,
+            4.5
+          ],
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 13,
+            "5": 5
+          },
+          "label": "Clarity and coherence",
+          "mean": 4.277777777777778,
+          "n_not_applicable": 0,
+          "n_ratings": 18,
+          "n_samples_scored": 9,
+          "pass_rate": 1.0,
+          "pass_threshold": 4
+        },
+        "completeness": {
+          "confidence_interval_95": [
+            4.444444444444445,
+            5.0
+          ],
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 1,
+            "4": 2,
+            "5": 15
+          },
+          "label": "Completeness",
+          "mean": 4.777777777777778,
+          "n_not_applicable": 0,
+          "n_ratings": 18,
+          "n_samples_scored": 9,
+          "pass_rate": 1.0,
+          "pass_threshold": 4
+        },
+        "factual_correctness": {
+          "confidence_interval_95": null,
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 0
+          },
+          "label": "Factual correctness",
+          "mean": null,
+          "n_not_applicable": 18,
+          "n_ratings": 0,
+          "n_samples_scored": 0,
+          "pass_rate": null,
+          "pass_threshold": 4
+        },
+        "faithfulness": {
+          "confidence_interval_95": [
+            5.0,
+            5.0
+          ],
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 6
+          },
+          "label": "Faithfulness / groundedness",
+          "mean": 5,
+          "n_not_applicable": 12,
+          "n_ratings": 6,
+          "n_samples_scored": 4,
+          "pass_rate": 1.0,
+          "pass_threshold": 4
+        },
+        "pedagogical_quality": {
+          "confidence_interval_95": [
+            4.055555555555555,
+            4.444444444444445
+          ],
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 14,
+            "5": 4
+          },
+          "label": "Task-specific pedagogical quality",
+          "mean": 4.222222222222222,
+          "n_not_applicable": 0,
+          "n_ratings": 18,
+          "n_samples_scored": 9,
+          "pass_rate": 1.0,
+          "pass_threshold": 4
+        }
+      },
+      "secondary": {
+        "answer_relevance": {
+          "confidence_interval_95": [
+            5.0,
+            5.0
+          ],
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 5
+          },
+          "label": "Answer relevance",
+          "mean": 5,
+          "n_not_applicable": 0,
+          "n_ratings": 5,
+          "n_samples_scored": 3,
+          "pass_rate": 1.0,
+          "pass_threshold": 4
+        },
+        "clarity_coherence": {
+          "confidence_interval_95": [
+            4.0,
+            5.0
+          ],
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 2,
+            "5": 3
+          },
+          "label": "Clarity and coherence",
+          "mean": 4.666666666666667,
+          "n_not_applicable": 0,
+          "n_ratings": 5,
+          "n_samples_scored": 3,
+          "pass_rate": 1.0,
+          "pass_threshold": 4
+        },
+        "completeness": {
+          "confidence_interval_95": [
+            4.0,
+            5.0
+          ],
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 2,
+            "5": 3
+          },
+          "label": "Completeness",
+          "mean": 4.666666666666667,
+          "n_not_applicable": 0,
+          "n_ratings": 5,
+          "n_samples_scored": 3,
+          "pass_rate": 1.0,
+          "pass_threshold": 4
+        },
+        "factual_correctness": {
+          "confidence_interval_95": null,
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 0
+          },
+          "label": "Factual correctness",
+          "mean": null,
+          "n_not_applicable": 5,
+          "n_ratings": 0,
+          "n_samples_scored": 0,
+          "pass_rate": null,
+          "pass_threshold": 4
+        },
+        "faithfulness": {
+          "confidence_interval_95": null,
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 0
+          },
+          "label": "Faithfulness / groundedness",
+          "mean": null,
+          "n_not_applicable": 5,
+          "n_ratings": 0,
+          "n_samples_scored": 0,
+          "pass_rate": null,
+          "pass_threshold": 4
+        },
+        "pedagogical_quality": {
+          "confidence_interval_95": [
+            4.0,
+            5.0
+          ],
+          "distribution": {
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 2,
+            "5": 3
+          },
+          "label": "Task-specific pedagogical quality",
+          "mean": 4.666666666666667,
+          "n_not_applicable": 0,
+          "n_ratings": 5,
+          "n_samples_scored": 3,
+          "pass_rate": 1.0,
+          "pass_threshold": 4
+        }
+      }
+    },
+    "model_comparisons": {
+      "secondary_minus_primary": {
+        "answer_relevance": {
+          "mean_difference_right_minus_left": 0,
+          "n_paired_samples": 3,
+          "paired_bootstrap_ci_95": [
+            0.0,
+            0.0
+          ]
+        },
+        "clarity_coherence": {
+          "mean_difference_right_minus_left": 0.3333333333333333,
+          "n_paired_samples": 3,
+          "paired_bootstrap_ci_95": [
+            -0.5,
+            1.0
+          ]
+        },
+        "completeness": {
+          "mean_difference_right_minus_left": -0.3333333333333333,
+          "n_paired_samples": 3,
+          "paired_bootstrap_ci_95": [
+            -1.0,
+            0.0
+          ]
+        },
+        "factual_correctness": {
+          "mean_difference_right_minus_left": null,
+          "n_paired_samples": 0,
+          "paired_bootstrap_ci_95": null
+        },
+        "faithfulness": {
+          "mean_difference_right_minus_left": null,
+          "n_paired_samples": 0,
+          "paired_bootstrap_ci_95": null
+        },
+        "pedagogical_quality": {
+          "mean_difference_right_minus_left": 0.3333333333333333,
+          "n_paired_samples": 3,
+          "paired_bootstrap_ci_95": [
+            -0.5,
+            1.0
+          ]
+        }
+      }
+    },
+    "output_integrity": {
+      "lesson_schema_valid": 9,
+      "quiz_answer_keys_valid": 9
+    },
+    "records_failed": 1,
+    "records_successful": 23,
+    "records_total": 24,
+    "repeat_consistency": {
+      "primary": {
+        "answer_relevance": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 9,
+          "weighted_kappa": 0.0
+        },
+        "clarity_coherence": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 9,
+          "weighted_kappa": 0.18181818181818302
+        },
+        "completeness": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 9,
+          "weighted_kappa": 0.2500000000000007
+        },
+        "factual_correctness": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "faithfulness": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 2,
+          "weighted_kappa": null
+        },
+        "pedagogical_quality": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 9,
+          "weighted_kappa": 0.357142857142852
+        }
+      },
+      "secondary": {
+        "answer_relevance": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 2,
+          "weighted_kappa": null
+        },
+        "clarity_coherence": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 2,
+          "weighted_kappa": 1.0
+        },
+        "completeness": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 2,
+          "weighted_kappa": 1.0
+        },
+        "factual_correctness": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "faithfulness": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 0,
+          "weighted_kappa": null
+        },
+        "pedagogical_quality": {
+          "method": "quadratic-weighted Cohen's kappa, first two repeats per sample",
+          "n_paired_samples": 2,
+          "weighted_kappa": 1.0
+        }
+      }
+    },
+    "strata": {
+      "difficult": 1,
+      "easy": 5,
+      "medium": 3
+    }
+  },
+  "record_counts": {
+    "primary:error": 1,
+    "primary:ok": 18,
+    "secondary:ok": 5
+  },
+  "samples_with_reference_evidence": 0,
+  "saved_integrity_matches_recomputed": true,
+  "saved_summary_matches_recomputed": {
+    "dataset_sample_count": true,
+    "human_agreement": true,
+    "metric_summaries": true,
+    "model_comparisons": true,
+    "output_integrity": true,
+    "records_failed": true,
+    "records_successful": true,
+    "records_total": true,
+    "repeat_consistency": true,
+    "strata": true
+  },
+  "scope": "Local artifact audit; no database, provider availability, billing, or human verification performed.",
+  "strata": {
+    "difficult": 1,
+    "easy": 5,
+    "medium": 3
+  },
+  "usage_successful_responses_only": {
+    "primary": {
+      "completion_tokens": 14795,
+      "prompt_tokens": 49232,
+      "total_tokens": 64027
+    },
+    "secondary": {
+      "completion_tokens": 1258,
+      "prompt_tokens": 14248,
+      "total_tokens": 15506
+    }
+  }
+}
