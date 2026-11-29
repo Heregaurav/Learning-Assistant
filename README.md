@@ -146,6 +146,21 @@ npm install
 npm run dev
 ```
 
+## Deploy the backend to Render (free)
+
+The backend can be deployed as a Docker web service using the root `render.yaml` blueprint:
+
+1. Push this repository to GitHub and create a new **Blueprint** in Render from that repository.
+2. Before deploying, provide these environment variables when prompted (or in the service's **Environment** settings):
+   - `DATABASE_URL`: the pooled PostgreSQL connection URL for runtime traffic.
+   - `MIGRATION_DATABASE_URL`: the direct PostgreSQL connection URL for schema migrations.
+   - `FRONTEND_ORIGINS`: the exact deployed frontend origin, such as `https://your-app.vercel.app` (no trailing slash).
+   - `GOOGLE_CLIENT_ID`: the OAuth client ID configured for the frontend.
+3. Add the AI provider credentials required by the features you use. For example, lesson generation may need `GROQ_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY`; the curriculum agent uses `CURRICULUM_AGENT_API_KEY`. Video discovery also requires `YOUTUBE_API_KEY`.
+4. After the Render service is healthy, copy its URL into the Vercel project's `VITE_API_BASE_URL` environment variable and redeploy the frontend.
+
+The container applies Alembic migrations before starting the API. Render's free service has an ephemeral filesystem and may spin down when idle. **Uploaded classroom materials are stored on that filesystem and can be lost when the service restarts or is redeployed.** PostgreSQL data is stored separately and is unaffected. No persistent disk is configured.
+
 ## Why this architecture matters
 
 This project is not just a simple  chatbot. It is a system designed to turn AI-generated content into durable educational state. The architecture keeps the app reliable by separating:

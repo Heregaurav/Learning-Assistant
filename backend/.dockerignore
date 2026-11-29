@@ -1,0 +1,19 @@
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+tests/
+test_*.py
+*_test.py
+*.db
+uploads/
+Report */
+.git/
